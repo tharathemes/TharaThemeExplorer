@@ -1,54 +1,74 @@
-# Thara Theme Explorer (v3)
+# Thara Theme Explorer
 
-**Thara Theme Explorer** is a Windows 10 and Windows 11 customization utility that combines a DPI-aware, Light/Dark theme-adaptive C# Windows Forms app (`3.0.0.0`) with a native C++ File Explorer extension (`v2.2.0.62`, x86/x64/ARM64).
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)
+![Architecture](https://img.shields.io/badge/Architecture-32--bit%20%7C%2064--bit%20%7C%20ARM64-blue)
+![Framework](https://img.shields.io/badge/.NET-Framework%204.0%2B-512BD4?logo=dotnet)
 
-## Features (v3)
+A modern, lightweight Windows utility to customize File Explorer navigation, layout, context menus, fonts, and visuals.
 
-- **Windows 11 & Windows 10 Layout Switching**
-  - Switch between **Windows 7 Command bar**, **Windows 10 Ribbon**, and **Windows 11 Modern bar** with theme-adaptive Explorer layout previews.
-  - Switch between **Windows 10 Classic full menu** and **Windows 11 Modern Fluent acrylic** context menus, plus quick `"Add Take Ownership"` integration.
-  - **Disable Mica effect in Explorer windows** across Windows 7 Command bar, Windows 10 Ribbon, and Windows 11 Modern bar layouts (enforced dynamically by the background `/watch` handler on open/reload/tab changes).
-- **Navigation Pane & This PC Tweaks**
-  - Show/hide special folders (`Home`, `Gallery`, `OneDrive`, `Libraries`, `Recycle Bin`, `Control Panel`, `User folder`, `Network`), reorder `Home` and `Gallery`, add custom folder entries with custom icons, and toggle user folders in `This PC`.
-  - Classic window titlebar & status bar options (`Show status bar`, `Hide folder title in title bar`, `Hide folder icon in title bar`) with live inline mini previews.
-- **Typography**
-  - Customize Explorer icon/menu/message/status/caption fonts and point sizes cleanly.
-- **Advanced Extension & Custom Navigation Bar**
-  - Native C++ Explorer extension (`Add` / `Update` / `Remove` / `Restart`) with architecture auto-selection (`x86`, `x64`, `ARM64`).
-  - **File Explorer Control** with live inline mini previews for:
-    - **Sync Control Panel & theme colors** (merges Control Panel, Run dialog, copy/properties/MMC title bars, and theme bitmap synchronization)
-    - **Move Title Bar Buttons** (left/right window caption controls)
-    - **Tall navigation bar** (taller centered classic navigation bar)
-    - **Show details pane on the bottom** (moves the classic details pane back to the bottom)
-    - **Glass on navigation bar** (removes the navigation bar background so window backdrop / Mica shows through seamlessly)
-  - **Custom Navigation bar** with a full-width real-time **`LIVE BAR PREVIEW`** directly above the drag-and-drop `Left / Middle / Right` command organizer, custom `.ico` icons, custom icon tint color, hover highlights, draggable spacers, and native control visibility toggles (`Back`, `Forward`, `History arrow`, `Up`, `Address bar`, `Search box`).
-- **Import / Export Backup**
-  - Save and restore complete multi-tab configurations cleanly.
+---
 
-## Build the Application on Windows
+## ✨ Features
 
-1. Clone or download the repository.
-2. Open a Command Prompt in `src\` and run:
-   ```bat
-   build.bat
-   ```
-3. The self-contained AnyCPU executable is created at `src\bin\Release\TharaThemeExplorer.exe` (embedding the prebuilt native DLLs from `src\Resources\Navigation\`).
+* **Explorer Layout:** Choose Windows 7-style, Windows 10-style, or Windows 11-style layouts with live visual previews.
+* **Right-Click Menu:**
+  * **Windows 10:** Instant classic full right-click menu (no "Show more options" delay).
+  * **Windows 11:** Modern Fluent acrylic context menu.
+  * **Take Ownership:** One-click right-click shortcut for files and folders.
+* **Navigation Pane & This PC:**
+  * **Hide Items:** Toggle visibility for Home, Gallery, OneDrive, and Libraries.
+  * **Add Items:** Show or hide Recycle Bin, Control Panel, User folder, and Network, or add your own custom folders and files with custom icons.
+  * **Order:** Move Home and Gallery between **Top** and **Bottom**.
+  * **This PC:** Show or hide personal user folders (`Desktop`, `Downloads`, `Documents`, `Pictures`, `Music`, `Videos`).
+* **Visuals & Theme Sync:**
+  * Toggle the **Mica transparency effect** in Explorer windows across supported layouts.
+  * Sync **Control Panel**, Run dialog, and classic window colors with your active theme.
+  * Move window title bar buttons to the left or right, move the Details pane to the bottom, make the classic navigation bar taller, or enable **Glass on navigation bar**.
+* **Custom Navigation Bar:**
+  * Drag and arrange **Back**, **Forward**, **Address bar**, **Search box**, and quick action buttons (**Copy**, **Paste**, **Cut**, **Delete**, **Rename**, **Refresh**, **New folder**, **Select / Invert**, **View mode**) across **Left**, **Middle**, and **Right**.
+  * Customize button icons, colors, and hover highlights with a real-time bar preview.
+* **Typography:**
+  * Customize Windows fonts and font sizes for file names, menus, message boxes, window titles, and status bars.
+* **Backup & Restore (`⋮` Menu):**
+  * **Import** and **Export** all your settings in one click (automatically sets up the File Explorer Extension when needed).
+* **Lightweight & Clean:**
+  * Single portable app with automatic light/dark mode matching, crisp high-DPI scaling, and automatic Explorer recovery.
 
-> **Note:** `build.bat` compiles with the built-in .NET Framework 4 C# compiler (`csc.exe`) directly and requires no Visual Studio installation. `src\TharaThemeExplorer.csproj` is also kept in sync for MSBuild/.NET 4.0 targeting packs.
+---
 
-## Rebuild the Native Extension (Optional)
+## 📸 Screenshots
 
-Prebuilt `x86.dll`, `x64.dll`, and `arm64.dll` binaries are already included in `src\Resources\Navigation\`. To rebuild them from C++ source (`src\Native\`):
+### Windows 11
+![Windows 11 Tab](screenshots/windows-11.png)
 
-1. Install Visual Studio C++ Desktop Build Tools and a Windows SDK.
-2. Open the Visual Studio Native Tools command prompt for **x86**, **x64**, or **ARM64**.
-3. Run `src\Native\BuildNative.cmd` from the repository root for each architecture, then run `src\build.bat`.
+### Typography
+![Typography Tab](screenshots/typography.png)
 
-## Repository Layout
+### Advanced
+![Advanced Tab](screenshots/advanced.png)
 
-- `src/Core`, `src/Forms`, `src/UI`: Windows Forms application source.
-- `src/Native`: Native C++ Explorer extension (`Navigation.cpp`, `ClassicBand.cpp`, `ClassicToolbar.cpp`, `Modern.cpp`, `FileActions.cpp`, `ClassicNavGlass.h`, `DetailsPaneBottom.h`, etc.).
-- `src/Resources`: Application icon, header logo, and embedded native DLLs (`src/Resources/Navigation/`).
-- `tests/`: Unit and host-side simulation tests (`AdvanceStateCheck`, `AdvanceWorkflowCheck`, `CaptionStatusCheck`, `EmbeddedResourcesCheck`, `SettingsBackupCheck`, `ThemeColorSyncCheck`, `ToolbarConfigCheck`, `ToolbarLayoutStateCheck`, plus native C++ checks).
-- `tools/`: Optional asset generators and standalone navigation diagnostics tool.
-- `LICENSE.txt`: Software license.
+---
+
+## 💻 System Requirements
+
+* **Operating System:** Windows 10 (version 1809 or later) or Windows 11.
+* **Runtime:** .NET Framework 4.0 or later (built into Windows 10 and 11).
+* Some visual and navigation bar options ask for administrator permission and restart File Explorer so changes take effect.
+
+---
+
+## 🚀 Download & Installation
+
+1. Go to the [Releases](https://github.com/tharathemes/TharaThemeExplorer/releases) page.
+2. Download `TharaThemeExplorer-v3.exe` from the latest release.
+3. Run the executable.
+4. Choose your preferred settings, then click **Apply** or **OK**.
+
+> **Note on First Launch:**
+> This app is not digitally signed, so Windows SmartScreen may show an unrecognized-app notice the first time you open it. Click **More info** → **Run anyway** if you downloaded it from Releases.
+
+---
+
+## 📄 License
+
+This software is distributed for personal, non-commercial use. See [LICENSE.txt](LICENSE.txt) for details.
