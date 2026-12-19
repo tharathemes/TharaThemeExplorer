@@ -1,0 +1,26 @@
+# Build outputs
+src/bin/
+src/obj/
+tools/diagnostics/bin/
+tools/diagnostics/obj/
+
+# Compiled binaries and debug symbols
+*.exe
+*.pdb
+*.obj
+*.exp
+*.lib
+!tools/NavigationCommandGlyphs.png
+
+# Keep prebuilt embedded native extension DLLs in src/Resources/Navigation/
+*.dll
+!src/Resources/Navigation/x86.dll
+!src/Resources/Navigation/x64.dll
+!src/Resources/Navigation/arm64.dll
+
+# IDE / OS leftovers
+.vs/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
