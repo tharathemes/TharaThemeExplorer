@@ -1,11 +1,21 @@
-name: Build and Test
+name: Build and Release
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to publish an automated GitHub Release (e.g. v3.0.1)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
   build-and-test:
@@ -49,5 +59,35 @@ jobs:
       - name: Upload built executable artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TharaThemeExplorer-v3
+          name: TharaThemeExplorer
           path: src/bin/Release/TharaThemeExplorer.exe
+
+      - name: Publish automated GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF_NAME } else { "${{ inputs.release_tag }}".Trim() }
+          if (-not $tag) { throw "Release tag is empty." }
+
+          $srcExe = Join-Path $PWD 'src\bin\Release\TharaThemeExplorer.exe'
+          $assetName = "TharaThemeExplorer-$tag.exe"
+          $assetPath = Join-Path $PWD "artifacts_tmp\$assetName"
+          Copy-Item $srcExe $assetPath -Force
+
+          $sha256 = (Get-FileHash $assetPath -Algorithm SHA256).Hash
+          $bt = [char]96
+          $notes = "Automated build for $bt$tag$bt`n`n**SHA-256 ($bt$assetName$bt):** $bt$sha256$bt"
+
+          $exists = $true
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { $exists = $false }
+
+          if ($exists) {
+              gh release upload $tag $assetPath --clobber
+          } else {
+              gh release create $tag $assetPath --target $env:GITHUB_SHA --title "Thara Theme Explorer $tag" --notes $notes
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Failed to publish GitHub Release for $tag" }
