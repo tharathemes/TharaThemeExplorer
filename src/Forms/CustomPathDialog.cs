@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using TharaThemeExplorer.Core;
 using TharaThemeExplorer.UI;
@@ -18,6 +19,12 @@ namespace TharaThemeExplorer
             ThemeColors.ApplyWindowTheme(Handle);
         }
 
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            ThemeColors.ApplyWindowTheme(Handle);
+        }
+
         public CustomPathDialog()
         {
             Text = "Add navigation item";
@@ -33,10 +40,25 @@ namespace TharaThemeExplorer
             Font = ThemeColors.F("Segoe UI", 9f);
 
             Label prompt = new Label { Text = "Enter the full path of a file or folder:", Left = ThemeColors.S(16), Top = ThemeColors.S(14), Width = ThemeColors.S(488), Height = ThemeColors.S(22), ForeColor = ThemeColors.CText };
-            pathBox = new TextBox { Left = ThemeColors.S(16), Top = ThemeColors.S(39), Width = ThemeColors.S(488), Height = ThemeColors.S(28), BackColor = ThemeColors.CTile, ForeColor = ThemeColors.CText, BorderStyle = BorderStyle.FixedSingle };
-            Label note = new Label { Text = "Files appear as a folder containing a shortcut. Click Apply to update Explorer.", Left = ThemeColors.S(16), Top = ThemeColors.S(72), Width = ThemeColors.S(488), Height = ThemeColors.S(29), ForeColor = ThemeColors.CSub };
+            Panel pathWrap = new Panel { Left = ThemeColors.S(16), Top = ThemeColors.S(38), Width = ThemeColors.S(488), Height = ThemeColors.S(30), BackColor = ThemeColors.CCard };
+            pathBox = new TextBox { Left = ThemeColors.S(10), Top = ThemeColors.S(6), Width = ThemeColors.S(468), BackColor = ThemeColors.CTile, ForeColor = ThemeColors.CText, BorderStyle = BorderStyle.None };
+            pathWrap.Paint += delegate(object s, PaintEventArgs pe)
+            {
+                pe.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                Rectangle r = new Rectangle(0, 0, pathWrap.Width - 1, pathWrap.Height - 1);
+                using (GraphicsPath p = ThemeColors.RoundRect(r, ThemeColors.S(8)))
+                {
+                    using (SolidBrush bg = new SolidBrush(ThemeColors.CTile)) pe.Graphics.FillPath(bg, p);
+                    Color edge = pathBox.Focused ? ThemeColors.Accent : ThemeColors.CTileBorder;
+                    using (Pen pen = new Pen(edge)) pe.Graphics.DrawPath(pen, p);
+                }
+            };
+            pathBox.GotFocus += delegate { pathWrap.Invalidate(); };
+            pathBox.LostFocus += delegate { pathWrap.Invalidate(); };
+            pathWrap.Controls.Add(pathBox);
+            Label note = new Label { Text = "Files appear as a folder containing a shortcut. Click Apply to update Explorer.", Left = ThemeColors.S(16), Top = ThemeColors.S(74), Width = ThemeColors.S(488), Height = ThemeColors.S(27), ForeColor = ThemeColors.CSub };
             message = new Label { Left = ThemeColors.S(16), Top = ThemeColors.S(101), Width = ThemeColors.S(488), Height = ThemeColors.S(32), ForeColor = ThemeColors.CRed };
-            Controls.Add(prompt); Controls.Add(pathBox); Controls.Add(note); Controls.Add(message);
+            Controls.Add(prompt); Controls.Add(pathWrap); Controls.Add(note); Controls.Add(message);
 
             PillButton file = new PillButton("Browse file", false, 98) { Left = ThemeColors.S(16), Top = ThemeColors.S(142) };
             PillButton folder = new PillButton("Browse folder", false, 108) { Left = ThemeColors.S(121), Top = ThemeColors.S(142) };
