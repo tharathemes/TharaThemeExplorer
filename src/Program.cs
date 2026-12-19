@@ -15,6 +15,12 @@ namespace TharaThemeExplorer
         [STAThread]
         private static void Main(string[] args)
         {
+            if (args.Length == 1 && (string.Equals(args[0], "/install-navigation", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(args[0], "/remove-navigation", StringComparison.OrdinalIgnoreCase)))
+            {
+                Environment.ExitCode = NavigationStyle.RunSetup(string.Equals(args[0], "/install-navigation", StringComparison.OrdinalIgnoreCase));
+                return;
+            }
             if (args.Length == 2 && args[0].Equals("/thispc", StringComparison.OrdinalIgnoreCase))
             {
                 Environment.ExitCode = ShellHelper.RunThisPcHelper(args[1].ToLowerInvariant());
@@ -35,6 +41,16 @@ namespace TharaThemeExplorer
             instanceMutex = new Mutex(true, "Local\\TharaThemeExplorer.SingleInstance", out isNewInstance);
             if (!isNewInstance)
             {
+                try
+                {
+                    IntPtr existing = NativeMethods.FindWindow(null, ShellHelper.MyName);
+                    if (existing != IntPtr.Zero)
+                    {
+                        if (NativeMethods.IsIconic(existing)) NativeMethods.ShowWindow(existing, 9); // SW_RESTORE
+                        NativeMethods.SetForegroundWindow(existing);
+                    }
+                }
+                catch { }
                 return;
             }
 
@@ -43,7 +59,11 @@ namespace TharaThemeExplorer
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) =>
             {
-                MessageBox.Show("An unexpected error occurred. Some changes may already have been applied.", ShellHelper.MyName,
+                ShellHelper.LogErr("Unexpected app error", e.Exception);
+                ShellHelper.Log(e.Exception.ToString());
+                ShellHelper.SaveLog();
+                MessageBox.Show("An unexpected error occurred. Some changes may already have been applied.\n\n" +
+                    e.Exception.GetType().Name + ": " + e.Exception.Message + "\n\nDetails: " + ShellHelper.LogPath(), ShellHelper.MyName,
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             };
 
@@ -56,8 +76,11 @@ namespace TharaThemeExplorer
 
             if (args.Length == 0)
             {
-                MigrateOldSettings();
-                Watcher.EnsureCurrentWatcher();
+                if (!Watcher.AnotherCopyOwnsStartup())
+                {
+                    MigrateOldSettings();
+                    Watcher.EnsureCurrentWatcher();
+                }
                 Application.Run(new OptionsDialog());
                 return;
             }
