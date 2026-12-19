@@ -1,0 +1,53 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build TharaThemeExplorer.exe
+        working-directory: src
+        shell: cmd
+        run: build.bat
+
+      - name: Verify embedded native DLLs and C# unit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          $exe = Join-Path $PWD 'src\bin\Release\TharaThemeExplorer.exe'
+          New-Item -ItemType Directory -Path 'artifacts_tmp' -Force | Out-Null
+
+          $appSources = @(Get-ChildItem 'src' -Recurse -Filter '*.cs' | Where-Object { $_.FullName -notmatch '\\obj\\|\\bin\\' } | ForEach-Object { $_.FullName })
+          $appRefs = @('/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Management.dll')
+
+          function Run-Test($name, [string[]]$sources, [string[]]$refs, [string[]]$runArgs) {
+              $outExe = Join-Path $PWD "artifacts_tmp\$name.exe"
+              & $csc /nologo /target:exe "/main:$name" "/out:$outExe" @refs @sources
+              if ($LASTEXITCODE -ne 0) { throw "$name compile failed" }
+              & $outExe @runArgs
+              if ($LASTEXITCODE -ne 0) { throw "$name failed" }
+          }
+
+          Run-Test 'AdvanceStateCheck' (@('tests\AdvanceStateCheck.cs') + $appSources) $appRefs @()
+          Run-Test 'CaptionStatusCheck' (@('tests\CaptionStatusCheck.cs') + $appSources) $appRefs @()
+          Run-Test 'EmbeddedResourcesCheck' @('tests\EmbeddedResourcesCheck.cs') @() @($exe, 'src\Resources\Navigation')
+          Run-Test 'SettingsBackupCheck' (@('tests\SettingsBackupCheck.cs') + $appSources) $appRefs @('src\Resources\TharaThemeExplorer.ico')
+          Run-Test 'ThemeColorSyncCheck' (@('tests\ThemeColorSyncCheck.cs') + $appSources) $appRefs @()
+          Run-Test 'ToolbarConfigCheck' @('tests\ToolbarConfigCheck.cs', 'src\Core\ToolbarConfig.cs') @('/reference:System.Core.dll') @()
+          Run-Test 'ToolbarLayoutStateCheck' @('tests\ToolbarLayoutStateCheck.cs', 'src\Core\ToolbarLayoutState.cs', 'src\Core\ToolbarConfig.cs') @('/reference:System.Core.dll') @()
+
+      - name: Upload built executable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TharaThemeExplorer-v3
+          path: src/bin/Release/TharaThemeExplorer.exe
