@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Windows.Forms;
 using TharaThemeExplorer.Core;
 
@@ -47,7 +48,36 @@ namespace TharaThemeExplorer
             int totalW = ThemeColors.S(itemWidthPx) * this.items.Length + inset * 2;
             Size = new Size(totalW, ThemeColors.S(28));
             Cursor = Cursors.Hand;
+            TabStop = true;
             Font = ThemeColors.F("Segoe UI Semibold", 8.75f);
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            Invalidate();
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            if (keyData == Keys.Left || keyData == Keys.Right) return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (Enabled && items.Length > 0)
+            {
+                if (e.KeyCode == Keys.Left) { SelectedIndex = Math.Max(0, selectedIndex - 1); e.Handled = true; }
+                else if (e.KeyCode == Keys.Right) { SelectedIndex = Math.Min(items.Length - 1, selectedIndex + 1); e.Handled = true; }
+            }
+            base.OnKeyDown(e);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -95,18 +125,19 @@ namespace TharaThemeExplorer
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-            // Outer track capsule matching user reference
+            // Outer track capsule using ThemeColors surface tokens
             Rectangle trackRect = new Rectangle(0, 0, Width - 1, Height - 1);
             using (GraphicsPath trackPath = ThemeColors.RoundRect(trackRect, trackRect.Height / 2))
             {
-                Color bgTrack = ThemeColors.Dim(!ThemeColors.Dark ? Color.FromArgb(236, 237, 243) : Color.FromArgb(32, 32, 44), Enabled);
+                Color bgTrack = ThemeColors.Dim(ThemeColors.CTile, Enabled);
                 using (SolidBrush brush = new SolidBrush(bgTrack))
                 {
                     g.FillPath(brush, trackPath);
                 }
-                Color borderTrack = ThemeColors.Dim(!ThemeColors.Dark ? Color.FromArgb(222, 224, 236) : Color.FromArgb(52, 52, 68), Enabled);
-                using (Pen pen = new Pen(borderTrack))
+                Color borderTrack = ThemeColors.Dim(Focused && Enabled ? ThemeColors.Accent : ThemeColors.CTileBorder, Enabled);
+                using (Pen pen = new Pen(borderTrack, Focused && Enabled ? 1.3f : 1f))
                 {
                     g.DrawPath(pen, trackPath);
                 }
@@ -126,8 +157,7 @@ namespace TharaThemeExplorer
 
                 if (isSelected)
                 {
-                    // Pink in dark mode matching active tab, purple in light mode
-                    Color activePillColor = ThemeColors.Dark ? ThemeColors.CPink : Color.FromArgb(133, 87, 244);
+                    Color activePillColor = ThemeColors.Dim(ThemeColors.Accent, Enabled);
                     using (GraphicsPath pillPath = ThemeColors.RoundRect(segRect, segRect.Height / 2))
                     {
                         using (SolidBrush pillBrush = new SolidBrush(activePillColor))
@@ -140,7 +170,7 @@ namespace TharaThemeExplorer
                 {
                     using (GraphicsPath hoverPath = ThemeColors.RoundRect(segRect, segRect.Height / 2))
                     {
-                        using (SolidBrush hoverBrush = new SolidBrush(ThemeColors.Tint(ThemeColors.CText, !ThemeColors.Dark ? 10 : 16)))
+                        using (SolidBrush hoverBrush = new SolidBrush(ThemeColors.Tint(ThemeColors.CText, !ThemeColors.Dark ? 10 : 18)))
                         {
                             g.FillPath(hoverBrush, hoverPath);
                         }
@@ -151,11 +181,11 @@ namespace TharaThemeExplorer
                 Color textColor;
                 if (isSelected)
                 {
-                    textColor = Color.White;
+                    textColor = Enabled ? Color.White : ThemeColors.CSub;
                 }
                 else
                 {
-                    textColor = !ThemeColors.Dark ? Color.FromArgb(60, 65, 85) : Color.FromArgb(180, 184, 200);
+                    textColor = !Enabled ? ThemeColors.CSub : (isHovered ? ThemeColors.CText : ThemeColors.CSub);
                 }
 
                 TextRenderer.DrawText(g, items[i], font, segRect, textColor,

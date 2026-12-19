@@ -12,6 +12,7 @@ namespace TharaThemeExplorer.UI
     {
         private readonly ListBox lb;
         private readonly Dictionary<string, Font> cache = new Dictionary<string, Font>();
+        private int hoverIndex = -1;
 
         public event Action<string> Picked;
 
@@ -45,6 +46,12 @@ namespace TharaThemeExplorer.UI
             }
 
             lb.DrawItem += DrawFontItem;
+            lb.MouseMove += (o, e) =>
+            {
+                int idxAt = lb.IndexFromPoint(e.Location);
+                if (idxAt != hoverIndex) { hoverIndex = idxAt; lb.Invalidate(); }
+            };
+            lb.MouseLeave += (o, e) => { if (hoverIndex != -1) { hoverIndex = -1; lb.Invalidate(); } };
             lb.MouseUp += (o, e) =>
             {
                 int itemIdx = lb.IndexFromPoint(e.Location);
@@ -66,6 +73,11 @@ namespace TharaThemeExplorer.UI
             };
 
             Controls.Add(lb);
+            HandleCreated += delegate
+            {
+                try { NativeMethods.SetWindowTheme(lb.Handle, ThemeColors.Dark ? "DarkMode_Explorer" : "Explorer", null); }
+                catch { }
+            };
             Deactivate += (o, e) => Close();
         }
 
@@ -90,18 +102,31 @@ namespace TharaThemeExplorer.UI
         private void DrawFontItem(object sender, DrawItemEventArgs e)
         {
             if (e.Index < 0) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
             bool selected = (e.State & DrawItemState.Selected) != DrawItemState.None;
-            Color bg = !selected ? ThemeColors.CCard : ThemeColors.Tint(ThemeColors.Accent, !ThemeColors.Dark ? 50 : 70);
-
-            using (SolidBrush brush = new SolidBrush(bg))
+            bool hovered = (e.Index == hoverIndex && !selected);
+            using (SolidBrush baseBrush = new SolidBrush(ThemeColors.CCard))
             {
-                e.Graphics.FillRectangle(brush, e.Bounds);
+                e.Graphics.FillRectangle(baseBrush, e.Bounds);
+            }
+            if (selected || hovered)
+            {
+                Rectangle pill = new Rectangle(e.Bounds.X + ThemeColors.S(4), e.Bounds.Y + 1,
+                    Math.Max(4, e.Bounds.Width - ThemeColors.S(8)), Math.Max(4, e.Bounds.Height - 2));
+                Color pillFill = selected ? ThemeColors.Tint(ThemeColors.Accent, !ThemeColors.Dark ? 34 : 48)
+                                          : ThemeColors.Tint(ThemeColors.CText, !ThemeColors.Dark ? 10 : 16);
+                using (GraphicsPath p = ThemeColors.RoundRect(pill, ThemeColors.S(6)))
+                using (SolidBrush b = new SolidBrush(pillFill))
+                {
+                    e.Graphics.FillPath(b, p);
+                }
             }
 
             string text = (string)lb.Items[e.Index];
-            Rectangle rect = new Rectangle(e.Bounds.X + ThemeColors.S(10), e.Bounds.Y, e.Bounds.Width - ThemeColors.S(14), e.Bounds.Height);
-            TextRenderer.DrawText(e.Graphics, text, FontFor(text), rect, ThemeColors.CText,
-                TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            Rectangle rect = new Rectangle(e.Bounds.X + ThemeColors.S(12), e.Bounds.Y, e.Bounds.Width - ThemeColors.S(18), e.Bounds.Height);
+            TextRenderer.DrawText(e.Graphics, text, FontFor(text), rect, selected ? ThemeColors.Accent : ThemeColors.CText,
+                TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

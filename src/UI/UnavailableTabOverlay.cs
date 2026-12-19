@@ -65,28 +65,30 @@ namespace TharaThemeExplorer.UI
         {
             Graphics g = e.Graphics;
             if (snapshot != null) g.DrawImageUnscaled(snapshot, 0, 0);
-            else ThemeColors.FillSoftGradient(g, ClientRectangle, ThemeColors.CBody, 35f);
+            else ThemeColors.FillBodyBackground(g, ClientSize.Width, 0, ClientRectangle);
 
-            using (SolidBrush shade = new SolidBrush(Color.FromArgb(165, 0, 0, 0)))
+            Color shadeColor = ThemeColors.Dark ? Color.FromArgb(165, 0, 0, 0) : Color.FromArgb(125, 228, 231, 244);
+            using (SolidBrush shade = new SolidBrush(shadeColor))
                 g.FillRectangle(shade, ClientRectangle);
 
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             int width = Math.Min(ThemeColors.S(520), Math.Max(ThemeColors.S(180), Width - ThemeColors.S(48)));
             int height = ThemeColors.S(142);
             Rectangle card = new Rectangle((Width - width) / 2, (Height - height) / 2, width, height);
             using (GraphicsPath path = ThemeColors.RoundRect(card, ThemeColors.S(14)))
             {
-                using (SolidBrush background = new SolidBrush(Color.FromArgb(245, 28, 29, 38))) g.FillPath(background, path);
-                using (Pen border = new Pen(Color.FromArgb(110, 230, 230, 245))) g.DrawPath(border, path);
+                using (SolidBrush background = new SolidBrush(ThemeColors.Tint(ThemeColors.CCard, 248))) g.FillPath(background, path);
+                using (Pen border = new Pen(ThemeColors.CCardBorder)) g.DrawPath(border, path);
             }
 
             Rectangle titleRect = new Rectangle(card.X + ThemeColors.S(20), card.Y + ThemeColors.S(23),
                 card.Width - ThemeColors.S(40), ThemeColors.S(28));
             Rectangle messageRect = new Rectangle(card.X + ThemeColors.S(28), card.Y + ThemeColors.S(59),
                 card.Width - ThemeColors.S(56), ThemeColors.S(58));
-            TextRenderer.DrawText(g, title, ThemeColors.F("Segoe UI Semibold", 12f), titleRect, Color.White,
+            TextRenderer.DrawText(g, title, ThemeColors.F("Segoe UI Semibold", 12f), titleRect, ThemeColors.CText,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(g, explanation, ThemeColors.F("Segoe UI", 9.5f), messageRect, Color.FromArgb(225, 226, 233),
+            TextRenderer.DrawText(g, explanation, ThemeColors.F("Segoe UI", 9.5f), messageRect, ThemeColors.CSub,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
 
