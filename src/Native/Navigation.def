@@ -1,0 +1,4 @@
+LIBRARY TharaNavigation
+EXPORTS
+    DllGetClassObject
+    DllCanUnloadNow
