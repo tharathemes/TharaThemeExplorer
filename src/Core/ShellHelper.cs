@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
@@ -646,8 +647,8 @@ namespace TharaThemeExplorer.Core
 
         public static RegOpt[] TweakOpts()
         {
-            RegOpt r1 = new RegOpt("Hide caption text in Explorer windows", MyKey, "HideCaptionText", 1, 0, 0, false) { OffNeedsRefresh = true };
-            RegOpt r2 = new RegOpt("Hide caption icon in Explorer windows", MyKey, "HideCaptionIcon", 1, 0, 0, false) { OffNeedsRefresh = true };
+            RegOpt r1 = new RegOpt("Hide folder title in title bar", MyKey, "HideCaptionText", 1, 0, 0, false) { OffNeedsRefresh = true };
+            RegOpt r2 = new RegOpt("Hide folder icon in title bar", MyKey, "HideCaptionIcon", 1, 0, 0, false) { OffNeedsRefresh = true };
             return new RegOpt[] { r1, r2 };
         }
 
@@ -661,6 +662,24 @@ namespace TharaThemeExplorer.Core
             return new RegOpt("Disable Mica effect in Explorer windows", MyKey, "DisableMica", 1, 0, 0, false) { OffNeedsRefresh = true };
         }
 
+        public static RegOpt MergedThemeSyncOpt()
+        {
+            return new RegOpt("Sync Control Panel & theme colors", MyKey, "SyncThemeColors", 1, 0, 0, false)
+            {
+                ReadFn = delegate
+                {
+                    return ReadDword(MyKey, "SyncThemeColors", 0) == 1 ||
+                           ReadDword(MyKey, "ExtendedThemeSync", 0) == 1;
+                },
+                WriteFn = delegate(bool on)
+                {
+                    int val = on ? 1 : 0;
+                    WriteDwordStrict(MyKey, "SyncThemeColors", val);
+                    WriteDwordStrict(MyKey, "ExtendedThemeSync", val);
+                }
+            };
+        }
+
         internal static string MicaErrorStatus(bool selected, bool saved, int build, object result)
         {
             if (selected != saved) return null;
@@ -672,7 +691,7 @@ namespace TharaThemeExplorer.Core
 
         public static RegOpt ThisPcOpt()
         {
-            RegOpt opt = RegOpt.Custom("Show the Folders group", ThisPcFoldersShown, SetThisPcFolders, true);
+            RegOpt opt = RegOpt.Custom("Show user folders in This PC", ThisPcFoldersShown, SetThisPcFolders, true);
             opt.DefaultOn = !IsWin11;
             opt.RequiresExplorerRestart = true;
             return opt;
@@ -843,6 +862,63 @@ namespace TharaThemeExplorer.Core
             return obj.GetType().InvokeMember(name, BindingFlags.GetProperty, null, obj, null);
         }
 
+        [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface IShellWindowsNative
+        {
+            int Count { get; }
+            [return: MarshalAs(UnmanagedType.IDispatch)]
+            object Item([In, MarshalAs(UnmanagedType.Struct)] object index);
+        }
+
+        [ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IOleServiceProvider
+        {
+            [PreserveSig]
+            int QueryService([In] ref Guid service, [In] ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object result);
+        }
+
+        [ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IExplorerBrowserWindow
+        {
+            [PreserveSig]
+            int GetWindow(out IntPtr handle);
+        }
+
+        private static IntPtr BrowserServiceHandle(object item)
+        {
+            try
+            {
+                IOleServiceProvider service = item as IOleServiceProvider;
+                if (service == null) return IntPtr.Zero;
+                Guid topBrowser = new Guid("4C96BE40-915C-11CF-99D3-00AA004AE837");
+                Guid browserId = typeof(IExplorerBrowserWindow).GUID;
+                object result;
+                if (service.QueryService(ref topBrowser, ref browserId, out result) < 0 || result == null) return IntPtr.Zero;
+                IExplorerBrowserWindow browser = result as IExplorerBrowserWindow;
+                IntPtr handle;
+                return browser != null && browser.GetWindow(out handle) >= 0 ? handle : IntPtr.Zero;
+            }
+            catch { return IntPtr.Zero; }
+        }
+
+        private static IntPtr ExplorerRoot(IntPtr handle)
+        {
+            if (handle == IntPtr.Zero) return handle;
+            IntPtr root = NativeMethods.GetAncestor(handle, 2); // GA_ROOT
+            return root == IntPtr.Zero ? handle : root;
+        }
+
+        private static object ShellWindowItem(object windows, int index)
+        {
+            IShellWindowsNative native = windows as IShellWindowsNative;
+            if (native != null)
+            {
+                try { return native.Item(index); }
+                catch (Exception ex) { Log("Explorer COM Item fallback: " + ex.GetType().Name); }
+            }
+            return windows.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, windows, new object[] { index });
+        }
+
         internal sealed class ExplorerWindowSnapshot
         {
             public IntPtr Handle;
@@ -851,16 +927,35 @@ namespace TharaThemeExplorer.Core
 
         internal static List<ExplorerWindowSnapshot> CaptureExplorerSnapshots(object windows, Func<IntPtr, bool> isExplorer)
         {
+            return CaptureExplorerSnapshots(windows, handle => handle, isExplorer);
+        }
+
+        internal static List<ExplorerWindowSnapshot> CaptureExplorerSnapshots(object windows,
+            Func<IntPtr, IntPtr> getRoot, Func<IntPtr, bool> isExplorer)
+        {
             List<ExplorerWindowSnapshot> list = new List<ExplorerWindowSnapshot>();
-            int count = Convert.ToInt32(ComProperty(windows, "Count"));
+            IShellWindowsNative native = windows as IShellWindowsNative;
+            int count;
+            try { count = native != null ? native.Count : Convert.ToInt32(ComProperty(windows, "Count")); }
+            catch { count = Convert.ToInt32(ComProperty(windows, "Count")); }
+            Log("Explorer shell entries: " + count);
+            int unmatched = 0, serviceMatches = 0;
             for (int i = 0; i < count; i++)
             {
                 try
                 {
-                    object item = windows.GetType().InvokeMember("Item", BindingFlags.InvokeMethod, null, windows, new object[] { i });
+                    object item = ShellWindowItem(windows, i);
                     if (item == null) continue;
-                    long hwnd = Convert.ToInt64(ComProperty(item, "HWND"));
-                    if (!isExplorer((IntPtr)hwnd)) continue;
+                    IntPtr handle = IntPtr.Zero;
+                    try { handle = (IntPtr)Convert.ToInt64(ComProperty(item, "HWND")); }
+                    catch { }
+                    handle = getRoot(handle);
+                    if (handle == IntPtr.Zero || !isExplorer(handle))
+                    {
+                        handle = getRoot(BrowserServiceHandle(item));
+                        if (handle != IntPtr.Zero && isExplorer(handle)) ++serviceMatches;
+                    }
+                    if (handle == IntPtr.Zero || !isExplorer(handle)) { ++unmatched; continue; }
                     string path = null;
                     string url = null;
                     try
@@ -875,47 +970,108 @@ namespace TharaThemeExplorer.Core
                     catch { }
                     string location = ExplorerRestoreLocation(path, url);
                     if (location == null) Log("Could not record one Explorer location; it will reopen at the default location.");
-                    list.Add(new ExplorerWindowSnapshot { Handle = (IntPtr)hwnd, Location = location });
+                    list.Add(new ExplorerWindowSnapshot { Handle = handle, Location = location });
                 }
-                catch { /* A window may have closed during enumeration. */ }
+                catch (Exception ex) { Log("Skipped shell entry " + i + ": " + ex.GetType().Name); }
             }
+            Log("Explorer shell entries matched: " + list.Count + "; browser-service matches: " + serviceMatches +
+                "; unmatched entries: " + unmatched + ".");
             return list;
         }
 
-        internal static List<string> CaptureExplorerWindows(object windows, Func<IntPtr, bool> isExplorer)
+        private static HashSet<IntPtr> VisibleExplorerFrames()
         {
-            List<string> locations = new List<string>();
-            foreach (ExplorerWindowSnapshot window in CaptureExplorerSnapshots(windows, isExplorer))
-                locations.Add(window.Location);
-            return locations;
+            HashSet<IntPtr> visible = new HashSet<IntPtr>();
+            if (!NativeMethods.EnumWindows(delegate(IntPtr handle, IntPtr unused)
+            {
+                if (NativeMethods.IsWindowVisible(handle) && IsExplorerFrame(handle)) visible.Add(handle);
+                return true;
+            }, IntPtr.Zero))
+                throw new InvalidOperationException("Windows could not identify open Explorer windows.");
+            return visible;
+        }
+
+        internal static int ExplorerSnapshotCoverage(List<ExplorerWindowSnapshot> snapshots, HashSet<IntPtr> visible)
+        {
+            HashSet<IntPtr> covered = new HashSet<IntPtr>();
+            foreach (ExplorerWindowSnapshot snapshot in snapshots)
+                if (visible.Contains(snapshot.Handle)) covered.Add(snapshot.Handle);
+            return covered.Count;
+        }
+
+        private static List<ExplorerWindowSnapshot> ReadExplorerSnapshots(HashSet<IntPtr> visible, bool direct)
+        {
+            Type shellType;
+            object windows;
+            if (direct)
+            {
+                shellType = Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39"));
+                if (shellType == null) throw new InvalidOperationException("The Shell windows collection is unavailable.");
+                windows = Activator.CreateInstance(shellType);
+            }
+            else
+            {
+                shellType = Type.GetTypeFromProgID("Shell.Application");
+                if (shellType == null) throw new InvalidOperationException("Windows Shell is unavailable.");
+                object shell = Activator.CreateInstance(shellType);
+                windows = shellType.InvokeMember("Windows", BindingFlags.InvokeMethod, null, shell, null);
+            }
+            if (windows == null) throw new InvalidOperationException("The Shell windows collection was empty.");
+            return CaptureExplorerSnapshots(windows, ExplorerRoot, visible.Contains);
+        }
+
+        internal static List<ExplorerWindowSnapshot> CaptureExplorerWindowsForRefresh(
+            Func<HashSet<IntPtr>> getVisible, Func<HashSet<IntPtr>, bool, List<ExplorerWindowSnapshot>> capture, Action wait)
+        {
+            List<ExplorerWindowSnapshot> best = new List<ExplorerWindowSnapshot>();
+            for (int attempt = 0; attempt < 2; ++attempt)
+            {
+                HashSet<IntPtr> visible = getVisible();
+                if (visible.Count == 0)
+                {
+                    Log("No visible Explorer windows need reopening.");
+                    return new List<ExplorerWindowSnapshot>();
+                }
+                for (int source = 0; source < 2; ++source)
+                {
+                    try
+                    {
+                        List<ExplorerWindowSnapshot> found = capture(visible, source == 1);
+                        int coverage = ExplorerSnapshotCoverage(found, visible);
+                        int currentCoverage = ExplorerSnapshotCoverage(best, visible);
+                        if (coverage > currentCoverage || (coverage == currentCoverage && found.Count > best.Count)) best = found;
+                        if (coverage == visible.Count)
+                        {
+                            Log("Explorer windows identified: " + coverage + ".");
+                            return found;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Log("Explorer window capture " + (source == 0 ? "Shell.Application" : "ShellWindows") +
+                            ": " + ex.GetType().Name + " (0x" + Marshal.GetHRForException(ex).ToString("X8") + ") " + ex.Message);
+                    }
+                }
+                if (attempt == 0) wait();
+            }
+            Log("Explorer window capture was incomplete; unidentified windows will remain open.");
+            HashSet<IntPtr> current = getVisible();
+            return best.FindAll(window => current.Contains(window.Handle));
         }
 
         private static List<ExplorerWindowSnapshot> CaptureExplorerWindowsForRefresh()
         {
-            List<ExplorerWindowSnapshot> list = new List<ExplorerWindowSnapshot>();
-            try
-            {
-                Type shellType = Type.GetTypeFromProgID("Shell.Application");
-                if (shellType == null) throw new InvalidOperationException("Windows Shell is unavailable.");
-                object shell = Activator.CreateInstance(shellType);
-                object windows = shellType.InvokeMember("Windows", BindingFlags.InvokeMethod, null, shell, null);
-                list = CaptureExplorerSnapshots(windows, IsExplorerFrame);
-            }
-            catch (Exception ex)
-            {
-                // Do not close open windows when their locations could not be saved.
-                if (NativeMethods.FindWindow("CabinetWClass", null) != IntPtr.Zero)
-                    throw new InvalidOperationException("Could not save open Explorer locations. Close Explorer windows and try again.", ex);
-            }
-            if (list.Count == 0 && NativeMethods.FindWindow("CabinetWClass", null) != IntPtr.Zero)
-                throw new InvalidOperationException("Could not save open Explorer locations. Close Explorer windows and try again.");
-            return list;
+            return CaptureExplorerWindowsForRefresh(VisibleExplorerFrames, ReadExplorerSnapshots, () => Thread.Sleep(150));
         }
 
         public static List<string> CaptureExplorerFolders()
         {
+            List<ExplorerWindowSnapshot> snapshots = CaptureExplorerWindowsForRefresh();
+            HashSet<IntPtr> visible = VisibleExplorerFrames();
+            if (ExplorerSnapshotCoverage(snapshots, visible) != visible.Count)
+                throw new InvalidOperationException("Some open Explorer windows could not be identified, so Explorer was not restarted.");
             List<string> locations = new List<string>();
-            foreach (ExplorerWindowSnapshot window in CaptureExplorerWindowsForRefresh())
+            foreach (ExplorerWindowSnapshot window in snapshots)
                 locations.Add(window.Location);
             return locations;
         }
@@ -935,14 +1091,24 @@ namespace TharaThemeExplorer.Core
                 try
                 {
                     if (close(window.Handle)) pending.Add(window.Handle);
+                    else if (!exists(window.Handle)) closed.Add(window.Handle);
                     else closeFailed = true;
                 }
-                catch { closeFailed = true; }
+                catch { if (!exists(window.Handle)) closed.Add(window.Handle); else closeFailed = true; }
             }
 
-            // Wait briefly for asynchronous WM_CLOSE messages to be processed.
-            for (int attempt = 0; attempt < 50 && pending.Count > 0; attempt++)
+            // Wait and retry WM_CLOSE briefly if Explorer UI message queues are busy.
+            for (int attempt = 0; attempt < 80 && pending.Count > 0; attempt++)
             {
+                if (attempt == 10 || attempt == 25 || attempt == 45)
+                {
+                    foreach (IntPtr handle in pending)
+                    {
+                        if (!exists(handle)) continue;
+                        try { close(handle); }
+                        catch { }
+                    }
+                }
                 List<IntPtr> finished = new List<IntPtr>();
                 foreach (IntPtr handle in pending)
                     if (!exists(handle)) finished.Add(handle);
@@ -965,21 +1131,27 @@ namespace TharaThemeExplorer.Core
                 throw new InvalidOperationException("Some Explorer windows could not close. Their original windows were left open.");
         }
 
+        private static bool CloseExplorerFrame(IntPtr handle)
+        {
+            if (!NativeMethods.IsWindow(handle)) return true;
+            if (!IsExplorerFrame(handle)) return false;
+            bool posted = NativeMethods.PostMessage(handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            if (!posted && !NativeMethods.IsWindow(handle)) return true;
+            return NativeMethods.PostMessage(handle, NativeMethods.WM_SYSCOMMAND, NativeMethods.SC_CLOSE, IntPtr.Zero) ||
+                   posted || !NativeMethods.IsWindow(handle);
+        }
+
         public static void RefreshOpenExplorerWindows()
         {
             List<ExplorerWindowSnapshot> windows = CaptureExplorerWindowsForRefresh();
             HashSet<IntPtr> capturedHandles = new HashSet<IntPtr>();
             foreach (ExplorerWindowSnapshot window in windows) capturedHandles.Add(window.Handle);
             bool uncapturedWindow = false;
-            NativeMethods.EnumWindows(delegate(IntPtr handle, IntPtr unused)
-            {
-                if (NativeMethods.IsWindowVisible(handle) && IsExplorerFrame(handle) && !capturedHandles.Contains(handle))
-                    uncapturedWindow = true;
-                return true;
-            }, IntPtr.Zero);
+            foreach (IntPtr handle in VisibleExplorerFrames())
+                if (!capturedHandles.Contains(handle)) uncapturedWindow = true;
             CloseAndReopenWindows(windows,
                 handle => NativeMethods.IsWindow(handle),
-                handle => NativeMethods.PostMessage(handle, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero),
+                handle => CloseExplorerFrame(handle),
                 () => Thread.Sleep(100),
                 () =>
                 {
@@ -989,13 +1161,19 @@ namespace TharaThemeExplorer.Core
                 path => { OpenExplorerAt(path); Thread.Sleep(150); });
             Log("Explorer windows closed and reopened: " + windows.Count);
             if (uncapturedWindow)
-                throw new InvalidOperationException("An Explorer window could not be saved and was left open. Please reopen it manually.");
+                throw new InvalidOperationException("Some Explorer windows could not be identified and were left open. Reopen them to see the changes.");
+        }
+
+        public static string WindowClass(IntPtr h)
+        {
+            StringBuilder sb = new StringBuilder(64);
+            return NativeMethods.GetClassName(h, sb, 64) > 0 ? sb.ToString() : string.Empty;
         }
 
         public static bool IsExplorerFrame(IntPtr h)
         {
-            StringBuilder sb = new StringBuilder(64);
-            return NativeMethods.GetClassName(h, sb, 64) > 0 && sb.ToString() == "CabinetWClass";
+            string name = WindowClass(h);
+            return name == "CabinetWClass" || name == "ExploreWClass";
         }
 
         public static void RestartExplorer()

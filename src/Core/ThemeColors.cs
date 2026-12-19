@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
 using System.Reflection;
@@ -138,6 +139,20 @@ namespace TharaThemeExplorer.Core
                 int dark = Dark ? 1 : 0;
                 int result = NativeMethods.DwmSetWindowAttribute(handle, 20, ref dark, 4);
                 if (result != 0) NativeMethods.DwmSetWindowAttribute(handle, 19, ref dark, 4);
+
+                if (ShellHelper.WinBuild >= 22621)
+                {
+                    int backdrop = ShellHelper.ReadDword(ShellHelper.MyKey, "DisableMica", 0) == 1 ? 1 : 0;
+                    NativeMethods.DwmSetWindowAttribute(handle, 38, ref backdrop, 4);
+                }
+
+                int rtl = (NavigationStyle.Read() & NavigationStyle.CaptionLeft) != 0 ? 1 : 0;
+                if (NativeMethods.DwmSetWindowAttribute(handle, 6, ref rtl, 4) == 0 && NativeMethods.IsWindowVisible(handle))
+                {
+                    NativeMethods.SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0,
+                        NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOZORDER |
+                        NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+                }
             }
             catch { }
         }
@@ -252,6 +267,127 @@ namespace TharaThemeExplorer.Core
             return path;
         }
 
+        private static Bitmap bodyStripCache;
+        private static int bodyStripWidth;
+        private static bool bodyStripDark;
+
+        private static Bitmap GetBodyStrip(int hostWidth)
+        {
+            if (hostWidth <= 1 || CBody == null || CBody.Length < 4) return null;
+            if (bodyStripCache != null && bodyStripWidth == hostWidth && bodyStripDark == Dark)
+                return bodyStripCache;
+
+            if (bodyStripCache != null)
+            {
+                bodyStripCache.Dispose();
+                bodyStripCache = null;
+            }
+
+            Bitmap bmp = new Bitmap(hostWidth, 1, PixelFormat.Format32bppPArgb);
+            using (Graphics bg = Graphics.FromImage(bmp))
+            using (LinearGradientBrush brush = new LinearGradientBrush(new Rectangle(0, 0, hostWidth, 1), CBody[0], CBody[3], 0f))
+            {
+                brush.WrapMode = WrapMode.TileFlipXY;
+                brush.InterpolationColors = new ColorBlend(4)
+                {
+                    Colors = CBody,
+                    Positions = new float[] { 0f, 0.34f, 0.67f, 1f }
+                };
+                bg.FillRectangle(brush, 0, 0, hostWidth, 1);
+            }
+
+            bodyStripCache = bmp;
+            bodyStripWidth = hostWidth;
+            bodyStripDark = Dark;
+            return bodyStripCache;
+        }
+
+        public static void FillBodyBackground(Graphics g, int hostWidth, int offsetX, Rectangle destRect)
+        {
+            if (destRect.Width <= 0 || destRect.Height <= 0) return;
+            if (CBody == null || CBody.Length == 0) return;
+
+            Bitmap strip = GetBodyStrip(hostWidth);
+            if (strip == null)
+            {
+                using (SolidBrush fallback = new SolidBrush(CBody[0]))
+                    g.FillRectangle(fallback, destRect);
+                return;
+            }
+
+            int srcX = destRect.X + offsetX;
+            int drawLeft = destRect.X;
+            int drawWidth = destRect.Width;
+
+            if (srcX < 0)
+            {
+                int leftPad = Math.Min(drawWidth, -srcX);
+                using (SolidBrush lb = new SolidBrush(CBody[0]))
+                    g.FillRectangle(lb, drawLeft, destRect.Y, leftPad, destRect.Height);
+                drawLeft += leftPad;
+                drawWidth -= leftPad;
+                srcX = 0;
+            }
+
+            if (drawWidth <= 0) return;
+
+            int stripAvail = Math.Min(drawWidth, hostWidth - srcX);
+            if (stripAvail > 0)
+            {
+                CompositingMode oldComp = g.CompositingMode;
+                InterpolationMode oldInterp = g.InterpolationMode;
+                PixelOffsetMode oldPixel = g.PixelOffsetMode;
+                g.CompositingMode = CompositingMode.SourceCopy;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(strip,
+                    new Rectangle(drawLeft, destRect.Y, stripAvail, destRect.Height),
+                    srcX, 0, stripAvail, 1, GraphicsUnit.Pixel);
+                g.CompositingMode = oldComp;
+                g.InterpolationMode = oldInterp;
+                g.PixelOffsetMode = oldPixel;
+                drawLeft += stripAvail;
+                drawWidth -= stripAvail;
+            }
+
+            if (drawWidth > 0)
+            {
+                using (SolidBrush rb = new SolidBrush(CBody[CBody.Length - 1]))
+                    g.FillRectangle(rb, drawLeft, destRect.Y, drawWidth, destRect.Height);
+            }
+        }
+
+        public static void FillCornerBackground(Graphics g, int hostWidth, int childLeft, int width, int height, int radius, Rectangle clipRect)
+        {
+            if (width <= 0 || height <= 0) return;
+            Rectangle bounds = new Rectangle(0, 0, width, height);
+            Rectangle effectiveClip = (clipRect.Width > 0 && clipRect.Height > 0) ? Rectangle.Intersect(bounds, clipRect) : bounds;
+            if (effectiveClip.Width <= 0 || effectiveClip.Height <= 0) return;
+
+            int pad = Math.Max(4, radius + 2);
+            int innerW = Math.Max(0, width - pad * 2);
+            int innerH = Math.Max(0, height - pad * 2);
+
+            Rectangle[] strips = new Rectangle[]
+            {
+                new Rectangle(0, 0, pad, pad),
+                new Rectangle(Math.Max(0, width - pad), 0, pad, pad),
+                new Rectangle(0, Math.Max(0, height - pad), pad, pad),
+                new Rectangle(Math.Max(0, width - pad), Math.Max(0, height - pad), pad, pad),
+                new Rectangle(pad, 0, innerW, 2),
+                new Rectangle(pad, Math.Max(0, height - 2), innerW, 2),
+                new Rectangle(0, pad, 2, innerH),
+                new Rectangle(Math.Max(0, width - 2), pad, 2, innerH)
+            };
+
+            for (int i = 0; i < strips.Length; i++)
+            {
+                Rectangle hit = Rectangle.Intersect(strips[i], effectiveClip);
+                if (hit.Width > 0 && hit.Height > 0)
+                    FillBodyBackground(g, hostWidth, childLeft, hit);
+            }
+        }
+
         public static void FillSoftGradient(Graphics g, Rectangle r, Color[] colors, float angle)
         {
             if (r.Width <= 0 || r.Height <= 0) return;
@@ -292,55 +428,6 @@ namespace TharaThemeExplorer.Core
             }
         }
 
-        private static readonly Dictionary<string, Image> imageCache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
-
-        public static Image LoadImage(string resourceName)
-        {
-            if (string.IsNullOrEmpty(resourceName)) return null;
-            Image img;
-            if (imageCache.TryGetValue(resourceName, out img)) return img;
-
-            try
-            {
-                Assembly asm = Assembly.GetExecutingAssembly();
-                string[] resNames = asm.GetManifestResourceNames();
-                foreach (string name in resNames)
-                {
-                    if (name.EndsWith(resourceName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        using (Stream s = asm.GetManifestResourceStream(name))
-                        {
-                            if (s != null)
-                            {
-                                using (Bitmap bmp = new Bitmap(s))
-                                {
-                                    img = new Bitmap(bmp);
-                                    imageCache[resourceName] = img;
-                                    return img;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Fallback: load from Resources on disk
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                string path = Path.Combine(baseDir, "Resources", resourceName);
-                if (File.Exists(path))
-                {
-                    using (Bitmap bmp = new Bitmap(path))
-                    {
-                        img = new Bitmap(bmp);
-                        imageCache[resourceName] = img;
-                        return img;
-                    }
-                }
-            }
-            catch { }
-
-            return null;
-        }
-
         public static Image LoadLogo()
         {
             if (cachedLogo != null) return cachedLogo;
@@ -368,6 +455,127 @@ namespace TharaThemeExplorer.Core
             }
             catch { }
             return null;
+        }
+    }
+
+    // Native screen-compatible GDI DDB cache so TextRenderer ClearType matches live UI without alpha corruption.
+    internal sealed class DdbSurface : IDisposable
+    {
+        private IntPtr memDc;
+        private IntPtr hBmp;
+        private IntPtr oldBmp;
+        private int width;
+        private int height;
+        private bool dark;
+        private bool enabled;
+        private int extraState;
+        private bool dirty = true;
+
+        public void Invalidate()
+        {
+            dirty = true;
+        }
+
+        public void Ensure(int w, int h, bool isDark, bool isEnabled, int extra, Action<Graphics> render)
+        {
+            if (w <= 0 || h <= 0) return;
+            if (!dirty && memDc != IntPtr.Zero && width == w && height == h &&
+                dark == isDark && enabled == isEnabled && extraState == extra)
+            {
+                return;
+            }
+
+            if (memDc == IntPtr.Zero || width != w || height != h)
+            {
+                ReleaseGdi();
+                IntPtr screenDc = NativeMethods.GetDC(IntPtr.Zero);
+                try
+                {
+                    memDc = NativeMethods.CreateCompatibleDC(screenDc);
+                    if (memDc != IntPtr.Zero)
+                    {
+                        hBmp = NativeMethods.CreateCompatibleBitmap(screenDc, w, h);
+                        if (hBmp != IntPtr.Zero)
+                            oldBmp = NativeMethods.SelectObject(memDc, hBmp);
+                    }
+                }
+                finally
+                {
+                    if (screenDc != IntPtr.Zero) NativeMethods.ReleaseDC(IntPtr.Zero, screenDc);
+                }
+                if (memDc == IntPtr.Zero || hBmp == IntPtr.Zero)
+                {
+                    ReleaseGdi();
+                    return;
+                }
+                width = w;
+                height = h;
+            }
+
+            using (Graphics g = Graphics.FromHdc(memDc))
+            {
+                g.Clear(ThemeColors.CCard);
+                render(g);
+            }
+
+            dark = isDark;
+            enabled = isEnabled;
+            extraState = extra;
+            dirty = false;
+        }
+
+        public bool Blit(Graphics target, Rectangle clip)
+        {
+            if (memDc == IntPtr.Zero || clip.Width <= 0 || clip.Height <= 0) return false;
+            int offX = 0, offY = 0;
+            using (Matrix m = target.Transform)
+            {
+                float[] el = m.Elements;
+                if (Math.Abs(el[0] - 1f) > 0.01f || Math.Abs(el[3] - 1f) > 0.01f ||
+                    Math.Abs(el[1]) > 0.01f || Math.Abs(el[2]) > 0.01f)
+                {
+                    return false;
+                }
+                offX = (int)Math.Round(el[4]);
+                offY = (int)Math.Round(el[5]);
+            }
+
+            IntPtr destDc = target.GetHdc();
+            try
+            {
+                return NativeMethods.BitBlt(destDc, clip.X + offX, clip.Y + offY, clip.Width, clip.Height,
+                    memDc, clip.X, clip.Y, NativeMethods.SRCCOPY);
+            }
+            finally
+            {
+                target.ReleaseHdc(destDc);
+            }
+        }
+
+        private void ReleaseGdi()
+        {
+            if (memDc != IntPtr.Zero && oldBmp != IntPtr.Zero)
+            {
+                NativeMethods.SelectObject(memDc, oldBmp);
+                oldBmp = IntPtr.Zero;
+            }
+            if (hBmp != IntPtr.Zero)
+            {
+                NativeMethods.DeleteObject(hBmp);
+                hBmp = IntPtr.Zero;
+            }
+            if (memDc != IntPtr.Zero)
+            {
+                NativeMethods.DeleteDC(memDc);
+                memDc = IntPtr.Zero;
+            }
+            width = 0;
+            height = 0;
+        }
+
+        public void Dispose()
+        {
+            ReleaseGdi();
         }
     }
 }

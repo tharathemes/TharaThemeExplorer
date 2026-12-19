@@ -27,6 +27,7 @@ namespace TharaThemeExplorer.Core
             public string Name;
             public bool IsFile;
             public bool InitialEnabled;
+            public string IconPath;
         }
 
         private static string CanonicalId(string id)
@@ -70,7 +71,8 @@ namespace TharaThemeExplorer.Core
                             string name = key.GetValue("Name") as string;
                             object kind = key.GetValue("IsFile");
                             if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(name) || !(kind is int)) continue;
-                            Item item = new Item { Id = canonical, Path = path, Name = name, IsFile = (int)kind == 1 };
+                            Item item = new Item { Id = canonical, Path = path, Name = name, IsFile = (int)kind == 1,
+                                IconPath = key.GetValue("IconPath") as string };
                             item.InitialEnabled = IsEnabled(item);
                             items.Add(item);
                         }
@@ -134,6 +136,40 @@ namespace TharaThemeExplorer.Core
             if (!exists) throw new InvalidOperationException("The selected file or folder is missing or cannot be accessed: " + item.Path);
         }
 
+        internal static string NormalizeIconPath(string value)
+        {
+            string path = (value ?? string.Empty).Trim().Trim('"');
+            if (path.Length == 0) return null;
+            path = System.IO.Path.GetFullPath(Environment.ExpandEnvironmentVariables(path));
+            if (!System.IO.Path.IsPathRooted(path) || !File.Exists(path) ||
+                !string.Equals(System.IO.Path.GetExtension(path), ".ico", StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Choose an existing .ico file.");
+            using (FileStream file = File.OpenRead(path))
+            using (BinaryReader icon = new BinaryReader(file))
+            {
+                if (file.Length < 22 || file.Length > 16 * 1024 * 1024 || icon.ReadUInt16() != 0 || icon.ReadUInt16() != 1)
+                    throw new ArgumentException("The selected file is not a valid icon.");
+                int count = icon.ReadUInt16();
+                if (count < 1 || count > 256 || file.Length < 6L + count * 16L)
+                    throw new ArgumentException("The selected file is not a valid icon.");
+                for (int i = 0; i < count; i++)
+                {
+                    icon.ReadBytes(8);
+                    uint length = icon.ReadUInt32(), offset = icon.ReadUInt32();
+                    if (length == 0 || offset < 6 + count * 16 || (long)offset + length > file.Length)
+                        throw new ArgumentException("The selected file is not a valid icon.");
+                }
+            }
+            return path;
+        }
+
+        private static string IconLocation(Item item)
+        {
+            if (!string.IsNullOrEmpty(item.IconPath) && File.Exists(item.IconPath))
+                return "\"" + item.IconPath + "\",0";
+            return item.IsFile ? @"%SystemRoot%\System32\shell32.dll,-1" : @"%SystemRoot%\System32\imageres.dll,-3";
+        }
+
         private static void Register(Item item, Action<string, string> createShortcut)
         {
             string id = CanonicalId(item.Id);
@@ -155,7 +191,7 @@ namespace TharaThemeExplorer.Core
                         key.SetValue("System.IsPinnedToNameSpaceTree", 1, RegistryValueKind.DWord);
                         key.SetValue("SortOrderIndex", 0x42, RegistryValueKind.DWord);
                         using (RegistryKey icon = key.CreateSubKey("DefaultIcon"))
-                            icon.SetValue(string.Empty, item.IsFile ? @"%SystemRoot%\System32\shell32.dll,-1" : @"%SystemRoot%\System32\imageres.dll,-3", RegistryValueKind.ExpandString);
+                            icon.SetValue(string.Empty, IconLocation(item), RegistryValueKind.ExpandString);
                         using (RegistryKey server = key.CreateSubKey("InProcServer32"))
                         {
                             server.SetValue(string.Empty, @"%SystemRoot%\System32\shell32.dll", RegistryValueKind.ExpandString);
@@ -252,6 +288,7 @@ namespace TharaThemeExplorer.Core
                     meta.SetValue("Path", item.Path, RegistryValueKind.String);
                     meta.SetValue("Name", item.Name, RegistryValueKind.String);
                     meta.SetValue("IsFile", item.IsFile ? 1 : 0, RegistryValueKind.DWord);
+                    if (!string.IsNullOrEmpty(item.IconPath)) meta.SetValue("IconPath", item.IconPath, RegistryValueKind.String);
                 }
             }
             catch
@@ -285,6 +322,49 @@ namespace TharaThemeExplorer.Core
             Unregister(item);
             RemoveOwnedKey(MetadataRoot + @"\" + id);
             RemoveProxy(item);
+        }
+
+        public static void SetIcon(Item item, string value)
+        {
+            string path = NormalizeIconPath(value);
+            string id = CanonicalId(item.Id);
+            string old = item.IconPath;
+            using (RegistryKey meta = Registry.CurrentUser.OpenSubKey(MetadataRoot + @"\" + id, true))
+            {
+                if (!Owned(meta)) throw new InvalidOperationException("The custom navigation item could not be found.");
+                foreach (string cls in ClassPaths(id)) AssertSlotAvailable(cls);
+                try
+                {
+                    item.IconPath = path;
+                    foreach (string cls in ClassPaths(id))
+                    {
+                        using (RegistryKey key = Registry.CurrentUser.OpenSubKey(cls, true))
+                        {
+                            if (key == null) continue;
+                            if (!Owned(key)) throw new InvalidOperationException("Another application owns this navigation item.");
+                            using (RegistryKey icon = key.CreateSubKey("DefaultIcon"))
+                                icon.SetValue(string.Empty, IconLocation(item), RegistryValueKind.ExpandString);
+                        }
+                    }
+                    if (path == null) meta.DeleteValue("IconPath", false);
+                    else meta.SetValue("IconPath", path, RegistryValueKind.String);
+                }
+                catch
+                {
+                    item.IconPath = old;
+                    foreach (string cls in ClassPaths(id))
+                    {
+                        try
+                        {
+                            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(cls, true))
+                                if (Owned(key)) using (RegistryKey icon = key.CreateSubKey("DefaultIcon"))
+                                    icon.SetValue(string.Empty, IconLocation(item), RegistryValueKind.ExpandString);
+                        }
+                        catch { }
+                    }
+                    throw;
+                }
+            }
         }
 
         [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
