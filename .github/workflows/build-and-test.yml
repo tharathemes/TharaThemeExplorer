@@ -22,7 +22,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Build TharaThemeExplorer.exe
         working-directory: src
@@ -57,7 +57,7 @@ jobs:
           Run-Test 'ToolbarLayoutStateCheck' @('tests\ToolbarLayoutStateCheck.cs', 'src\Core\ToolbarLayoutState.cs', 'src\Core\ToolbarConfig.cs') @('/reference:System.Core.dll') @()
 
       - name: Upload built executable artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: TharaThemeExplorer
           path: src/bin/Release/TharaThemeExplorer.exe
